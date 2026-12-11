@@ -1,0 +1,143 @@
+1.raw.txt에 원본넣기
+2.patch에 수정코드넣기
+3.파이썬스크립터 실행
+4.merged_code.py에 수정본 생김
+• 5. 다음 수정 전에는 완성된 merged_code.py 내용을 복사해서 raw.txt에 덮어씌워 두기
+
+@@@주의:수정코드 받을때 (수정할코드 누락.생략.임의변경없이 def함수 통째로알려줘)@@@
+
+
+
+파이썬코드:
+import ast
+import os
+import subprocess
+import sys
+
+
+def apply_function_patches(source_code, patch_code):
+    """patch_code에 정의된 def 함수들을 찾아 source_code의 동일 함수와 자동 교체"""
+    if not patch_code.strip():
+        return source_code, []
+
+    src_lines = source_code.splitlines(keepends=True)
+    patch_lines = patch_code.splitlines(keepends=True)
+
+    src_tree = ast.parse(source_code)
+    patch_tree = ast.parse(patch_code)
+
+    # 원본에서 모든 함수의 시작 줄과 끝 줄 위치 찾기
+    src_funcs = {}
+    for node in ast.walk(src_tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            src_funcs[node.name] = (node.lineno - 1, node.end_lineno)
+
+    # patch.txt에서 교체할 함수 추출
+    replacements = []
+    replaced_names = []
+    for node in patch_tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name in src_funcs:
+                s_start, s_end = src_funcs[node.name]
+                # 원본 함수의 들여쓰기 칸수 맞추기
+                orig_indent = len(src_lines[s_start]) - len(
+                    src_lines[s_start].lstrip()
+                )
+                p_block = patch_lines[node.lineno - 1 : node.end_lineno]
+                p_indent = len(p_block[0]) - len(p_block[0].lstrip())
+
+                adjusted_block = []
+                for line in p_block:
+                    if line.strip():
+                        adjusted_block.append(
+                            " " * orig_indent + line[p_indent:]
+                        )
+                    else:
+                        adjusted_block.append(line)
+
+                replacements.append((s_start, s_end, adjusted_block))
+                replaced_names.append(node.name)
+            else:
+                print(
+                    f"[경고] 원본(raw.txt)에서 '{node.name}' 함수를 찾지 못해 건너뛰었습니다."
+                )
+
+    # 뒤쪽 줄부터 교체해야 앞쪽 줄 번호가 안 밀림
+    for s_start, s_end, new_block in sorted(
+        replacements, key=lambda x: x[0], reverse=True
+    ):
+        src_lines[s_start:s_end] = new_block
+
+    return "".join(src_lines), replaced_names
+
+
+try:
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    os.chdir(base_dir)
+
+    try:
+        import black
+    except ImportError:
+        print("코드 정리 도구를 자동으로 설치합니다. 잠시만 기다려 주세요...")
+        subprocess.check_call(
+            [sys.executable, "-m", "pip", "install", "black"]
+        )
+
+    # 1. raw.txt 읽기
+    target_file = next(
+        (n for n in ["raw.txt", "raw.txt.txt"] if os.path.exists(n)), None
+    )
+    if not target_file:
+        print("\n[오류] 바탕화면에서 'raw.txt' 파일을 찾을 수 없습니다!")
+    else:
+        with open(target_file, "r", encoding="utf-8") as f:
+            raw_text = "\n".join(
+                line.rstrip()
+                for line in f
+                if not line.strip().startswith("```")
+            )
+
+        # 2. patch.txt가 있으면 함수 자동 교체 실행
+        patch_file = next(
+            (n for n in ["patch.txt", "patch.txt.txt"] if os.path.exists(n)),
+            None,
+        )
+        if patch_file:
+            with open(patch_file, "r", encoding="utf-8") as pf:
+                patch_text = "\n".join(
+                    line.rstrip()
+                    for line in pf
+                    if not line.strip().startswith("```")
+                )
+            try:
+                raw_text, changed = apply_function_patches(raw_text, patch_text)
+                if changed:
+                    print(
+                        f"\n[교체 완료] 다음 함수가 새 코드로 교체되었습니다: {', '.join(changed)}"
+                    )
+            except SyntaxError as se:
+                print(
+                    f"\n[문법 오류] patch.txt 또는 raw.txt에 문법 오류가 있어 교체를 중단했습니다: {se}"
+                )
+                raise
+
+        # 3. merged_code.py 저장 및 black 포맷팅
+        with open("merged_code.py", "w", encoding="utf-8") as outfile:
+            outfile.write(raw_text + "\n")
+
+        try:
+            subprocess.run(
+                [sys.executable, "-m", "black", "merged_code.py"], check=True
+            )
+            print(
+                "\n[성공] 코드 수정 및 줄바꿈 정리가 완료되어 merged_code.py로 저장되었습니다!"
+            )
+        except Exception:
+            print(
+                "\n[알림] 저장은 완료되었으나 문법 오류가 있어 자동 줄바꿈 정리는 건너뛰었습니다."
+            )
+
+except Exception as e:
+    print(f"\n[예상치 못한 오류 발생]: {e}")
+
+input("\n창을 닫으려면 엔터(Enter) 키를 누르세요...")
